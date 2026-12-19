@@ -161,7 +161,6 @@ var pastilles = (function () {
 
   var bar = document.querySelector('.bar');
   creer(bar, function (active) {
-    if (active === 'contact') return document.querySelector('.bar a[data-top]');
     return document.querySelector('.bar a.item[data-nav="' + active + '"]');
   });
   creer(document.querySelector('.tabbar > div.glass'), function (active) {
