@@ -1,15 +1,21 @@
-// Couleur du site choisie par le visiteur. Toutes les couleurs de la page (feuille de style
-// et styles en ligne) tournent autour de la teinte choisie, en gardant leur luminosité
-// perçue (espace OKLCH) : les contrastes du design d'origine restent les mêmes.
+// Couleur du site choisie par le visiteur, et mode clair / sombre.
+// Les couleurs sont des variables CSS (<style id="palette">) : une valeur claire, et une valeur
+// sombre pour celles qui changent. Le mode se règle par data-mode sur <html>. Une couleur choisie
+// fait tourner toute la palette autour de sa teinte (espace OKLCH, luminosité perçue conservée) :
+// les contrastes du design d'origine restent les mêmes.
 var couleurs = (function () {
   var BASE = '#1d5fd1';
   var CLE = 'mcisse-couleur';
-  var MOTIF = /#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![0-9a-z_-])|rgba?\([^)]*\)/gi;
-  var origines = null;
+  var CLE_CSS = 'mcisse-teinte-css';
   var choisie = null;
   var rotation = 0;
   var intensite = 1;
-  var memo = {};
+  var palette = null;
+  // Mode d'affichage : 'systeme' suit le réglage de l'appareil, sinon 'clair' ou 'sombre'.
+  var CLE_MODE = 'mcisse-mode';
+  var mode = 'systeme';
+  var sombre = false;
+  var systeme = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 
   function lineaire(c) { c /= 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
   function gamma(c) { return c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055; }
@@ -55,9 +61,10 @@ var couleurs = (function () {
   }
 
   function hex(v) { var h = Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16); return h.length < 2 ? '0' + h : h; }
+  function octet(v) { return Math.round(Math.min(1, Math.max(0, v)) * 255); }
 
+  // Une couleur tournée vers la teinte choisie.
   function tourner(texte) {
-    if (memo[texte]) return memo[texte];
     var c = lire(texte);
     if (!c) return texte;
     var o = versOklch(c[0], c[1], c[2]);
@@ -72,38 +79,50 @@ var couleurs = (function () {
       }
       rgb = versRgb(o[0], bas, H);
     }
-    var sortie = c[3] < 1
-      ? 'rgba(' + Math.round(Math.min(1, Math.max(0, rgb[0])) * 255) + ', ' + Math.round(Math.min(1, Math.max(0, rgb[1])) * 255) + ', ' + Math.round(Math.min(1, Math.max(0, rgb[2])) * 255) + ', ' + c[3] + ')'
+    return c[3] < 1
+      ? 'rgba(' + octet(rgb[0]) + ', ' + octet(rgb[1]) + ', ' + octet(rgb[2]) + ', ' + c[3] + ')'
       : '#' + hex(rgb[0]) + hex(rgb[1]) + hex(rgb[2]);
-    memo[texte] = sortie;
-    return sortie;
   }
 
-  function convertir(texte) { return choisie ? texte.replace(MOTIF, tourner) : texte; }
-
-  // Relève une fois les couleurs d'origine : feuilles de style et propriétés en ligne.
-  function relever() {
-    origines = { feuilles: [], props: [] };
-    var feuilles = document.querySelectorAll('style');
-    for (var i = 0; i < feuilles.length; i++) origines.feuilles.push([feuilles[i], feuilles[i].textContent]);
-    var blocs = document.querySelectorAll('body [style]');
-    for (var j = 0; j < blocs.length; j++) {
-      var el = blocs[j];
-      if (el.closest('.teinte')) continue;
-      for (var k = 0; k < el.style.length; k++) {
-        var p = el.style[k];
-        var v = el.style.getPropertyValue(p);
-        MOTIF.lastIndex = 0;
-        if (MOTIF.test(v)) origines.props.push([el, p, v, el.style.getPropertyPriority(p)]);
-      }
+  // Palette d'origine : les déclarations des deux blocs (clair, puis sombre) de <style id="palette">.
+  function lirePalette() {
+    palette = [[], []];
+    var el = document.getElementById('palette');
+    var blocs = el ? el.textContent.match(/\{[^}]*\}/g) || [] : [];
+    for (var b = 0; b < 2 && b < blocs.length; b++) {
+      blocs[b].replace(/(--[\w-]+)\s*:\s*([^;}]+)/g, function (m, nom, v) { palette[b].push([nom, v.trim()]); });
     }
   }
 
+  // La palette tournée, en CSS. Le sélecteur pèse plus que celui de la palette d'origine :
+  // le script en tête de page pose cette feuille avant elle, depuis la dernière visite.
+  function feuille() {
+    if (!palette) lirePalette();
+    var css = '';
+    var selecteurs = ['html:root', 'html:root[data-mode="sombre"]'];
+    for (var b = 0; b < 2; b++) {
+      css += selecteurs[b] + '{';
+      for (var i = 0; i < palette[b].length; i++) {
+        // --m- : couleurs de marque (WhatsApp, e-mail…), elles ne suivent pas la teinte.
+        if (palette[b][i][0].indexOf('--m-') === 0) continue;
+        css += palette[b][i][0] + ':' + tourner(palette[b][i][1]) + ';';
+      }
+      css += '}';
+    }
+    return css;
+  }
+
   function peindre() {
-    if (!origines) relever();
-    var i, f, p;
-    for (i = 0; i < origines.feuilles.length; i++) { f = origines.feuilles[i]; f[0].textContent = convertir(f[1]); }
-    for (i = 0; i < origines.props.length; i++) { p = origines.props[i]; p[0].style.setProperty(p[1], convertir(p[2]), p[3]); }
+    var st = document.getElementById('teinte-css');
+    if (choisie) {
+      var css = feuille();
+      if (!st) { st = document.createElement('style'); st.id = 'teinte-css'; document.head.appendChild(st); }
+      st.textContent = css;
+      try { localStorage.setItem(CLE_CSS, css); } catch (e) {}
+    } else {
+      if (st) st.parentNode.removeChild(st);
+      try { localStorage.removeItem(CLE_CSS); } catch (e) {}
+    }
     if (typeof teinter === 'function') teinter(true);
   }
 
@@ -121,9 +140,8 @@ var couleurs = (function () {
       intensite = Math.min(1.25, oc[1] / ob[1]);
     }
     choisie = couleur;
-    memo = {};
     try { if (couleur) localStorage.setItem(CLE, couleur); else localStorage.removeItem(CLE); } catch (e) {}
-    if (origines || couleur) peindre();
+    peindre();
   }
 
   var enAttente = null;
@@ -135,11 +153,39 @@ var couleurs = (function () {
     image = requestAnimationFrame(function () { image = 0; choisir(enAttente); });
   }
 
+  function appliquerMode() {
+    sombre = mode === 'sombre' || (mode === 'systeme' && !!(systeme && systeme.matches));
+    document.documentElement.setAttribute('data-mode', sombre ? 'sombre' : 'clair');
+    if (typeof teinter === 'function') teinter(true);
+  }
+
+  // m : 'systeme', 'clair' ou 'sombre'.
+  function choisirMode(m) {
+    mode = m === 'clair' || m === 'sombre' ? m : 'systeme';
+    try { if (mode === 'systeme') localStorage.removeItem(CLE_MODE); else localStorage.setItem(CLE_MODE, mode); } catch (e) {}
+    appliquerMode();
+  }
+
+  try { mode = localStorage.getItem(CLE_MODE) || 'systeme'; } catch (e) {}
+  if (systeme) {
+    var suivreSysteme = function () {
+      if (mode !== 'systeme') return;
+      var calme = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (document.startViewTransition && !calme && !document.hidden) document.startViewTransition(appliquerMode);
+      else appliquerMode();
+    };
+    if (systeme.addEventListener) systeme.addEventListener('change', suivreSysteme);
+    else if (systeme.addListener) systeme.addListener(suivreSysteme);
+  }
+
   return {
     base: BASE,
     choisir: choisir,
+    choisirMode: choisirMode,
+    appliquerMode: appliquerMode,
+    mode: function () { return mode; },
+    sombre: function () { return sombre; },
     suivre: suivre,
-    convertir: convertir,
     actuelle: function () { return choisie || BASE; },
     memorisee: function () { try { return localStorage.getItem(CLE); } catch (e) { return null; } }
   };
@@ -212,9 +258,9 @@ var pastilles = (function () {
 // qui passe sous le haut de l'écran. Safari sur iOS 26 lit le fond de page, les autres theme-color.
 var teinter = (function () {
   var teintes = [
-    ['top', '#495BB2', 'fonce'], ['intro', '#F4F7F9', 'clair'], ['offre', '#FFFFFF', 'clair'],
-    ['projets', '#4558B0', 'fonce'], ['realisations', '#FFFFFF', 'clair'], ['methode', '#F4F7F9', 'clair'],
-    ['parcours', '#FFFFFF', 'clair'], ['contact', '#4564B7', 'fonce']
+    ['top', '--x-495bb2', 'fonce'], ['intro', '--f-f4f7f9', 'clair'], ['offre', '--f-ffffff', 'clair'],
+    ['projets', '--x-4558b0', 'fonce'], ['realisations', '--f-ffffff', 'clair'], ['methode', '--f-f4f7f9', 'clair'],
+    ['parcours', '--f-ffffff', 'clair'], ['contact', '--x-4564b7', 'fonce']
   ];
   var meta = document.querySelector('meta[name="theme-color"]');
   var actuelle = '';
@@ -227,10 +273,9 @@ var teinter = (function () {
     }
     if (choix[1] === actuelle && !forcer) return;
     actuelle = choix[1];
-    var fond = couleurs.convertir(choix[1]);
-    document.body.style.backgroundColor = fond;
-    if (meta) meta.setAttribute('content', fond);
-    document.documentElement.setAttribute('data-tint', choix[2]);
+    document.body.style.backgroundColor = 'var(' + choix[1] + ')';
+    if (meta) meta.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue(choix[1]).trim());
+    document.documentElement.setAttribute('data-tint', couleurs.sombre() ? 'fonce' : choix[2]);
   };
 })();
 
@@ -313,6 +358,54 @@ var teinter = (function () {
   document.documentElement.classList.add('motion');
 })();
 
+// Méthode en masonry : la grille a des rangées de 1px, chaque étape en occupe autant que sa hauteur.
+// Chaque carte se pose ainsi dans la première place libre, sans trou sous les plus courtes.
+(function () {
+  var grille = document.querySelector('.maconnerie');
+  if (!grille) return;
+  var ESPACE = 12;
+  function poser(carte) {
+    // offsetHeight ignore le décalage d'apparition et le léger zoom au survol.
+    carte.style.gridRowEnd = 'span ' + (carte.offsetHeight + ESPACE);
+  }
+  function caler() {
+    var cartes = grille.children;
+    var i;
+    for (i = 0; i < cartes.length; i++) cartes[i].style.minHeight = '';
+    // Escalier calculé depuis le contenu : base = la carte la plus haute, chaque marche ≈ 23 % de la base.
+    // Les rangées alternent (montée puis descente), les colonnes restent ainsi équilibrées.
+    var cols = getComputedStyle(grille).gridTemplateColumns.split(' ').length;
+    if (cols > 1) {
+      var base = 0;
+      for (i = 0; i < cartes.length; i++) base = Math.max(base, cartes[i].offsetHeight);
+      var marche = Math.round(base * 0.23);
+      for (i = 0; i < cartes.length; i++) {
+        var col = i % cols, rang = Math.floor(i / cols);
+        var pas = rang % 2 ? cols - 1 - col : col;
+        cartes[i].style.minHeight = (base + pas * marche) + 'px';
+      }
+    }
+    for (i = 0; i < cartes.length; i++) poser(cartes[i]);
+    // Bas des colonnes à la même ligne : la dernière carte de chaque colonne s'allonge jusqu'à la plus basse.
+    var dernieres = {}, bas = 0;
+    for (i = 0; i < cartes.length; i++) {
+      dernieres[cartes[i].offsetLeft] = cartes[i];
+      bas = Math.max(bas, cartes[i].offsetTop + cartes[i].offsetHeight);
+    }
+    var cles = Object.keys(dernieres);
+    if (cles.length < 2) return;
+    for (i = 0; i < cles.length; i++) {
+      var c = dernieres[cles[i]], manque = bas - c.offsetTop - c.offsetHeight;
+      if (manque < 1) continue;
+      c.style.minHeight = (c.offsetHeight + manque) + 'px';
+      poser(c);
+    }
+  }
+  caler();
+  window.addEventListener('resize', caler);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(caler);
+})();
+
 // Mémorise le choix de langue quand le visiteur clique sur FR ou EN.
 (function () {
   var liens = document.querySelectorAll('a[hreflang]');
@@ -328,14 +421,15 @@ var teinter = (function () {
   var boutons = document.querySelectorAll('[data-teinte]');
   var en = document.documentElement.lang === 'en';
   var mots = en
-    ? { titre: 'Pick a colour', libre: 'Any colour', origine: 'Original colours' }
-    : { titre: 'Choisissez une couleur', libre: 'Couleur libre', origine: "Couleurs d'origine" };
+    ? { titre: 'Pick a colour', libre: 'Any colour', origine: 'Reset', affichage: 'Appearance', modes: [['systeme', 'System'], ['clair', 'Light'], ['sombre', 'Dark']] }
+    : { titre: 'Choisissez une couleur', libre: 'Couleur libre', origine: 'Réinitialiser', affichage: 'Affichage', modes: [['systeme', 'Système'], ['clair', 'Clair'], ['sombre', 'Sombre']] };
   var nuances = [
     ['#0e8c82', en ? 'Teal' : 'Sarcelle'], ['#2f8f46', en ? 'Green' : 'Vert'],
     ['#d9822b', en ? 'Amber' : 'Ambre'], ['#e0533d', en ? 'Coral' : 'Corail'],
     ['#c42e6b', en ? 'Raspberry' : 'Framboise'], ['#7044c9', 'Violet'], ['#56606b', 'Graphite']
   ];
 
+  couleurs.appliquerMode();
   var memo = couleurs.memorisee();
   if (memo) couleurs.choisir(memo);
   if (!boutons.length) return;
@@ -346,7 +440,12 @@ var teinter = (function () {
   panneau.setAttribute('role', 'dialog');
   panneau.setAttribute('aria-label', mots.titre);
   panneau.hidden = true;
-  var html = '<p class="teinte-titre">' + mots.titre + '</p><div class="teinte-nuancier">';
+  // En haut : le mode d'affichage (système, clair, sombre), puis le nuancier.
+  var html = '<p class="teinte-titre">' + mots.affichage + '</p><div class="teinte-mode" role="group" aria-label="' + mots.affichage + '">';
+  for (var m = 0; m < mots.modes.length; m++) {
+    html += '<button type="button" data-mode="' + mots.modes[m][0] + '">' + mots.modes[m][1] + '</button>';
+  }
+  html += '</div><p class="teinte-titre">' + mots.titre + '</p><div class="teinte-nuancier">';
   for (var i = 0; i < nuances.length; i++) {
     html += '<button type="button" class="teinte-pastille" data-couleur="' + nuances[i][0] + '" aria-label="' + nuances[i][1] + '" style="--c: ' + nuances[i][0] + '"></button>';
   }
@@ -358,9 +457,11 @@ var teinter = (function () {
   var libre = panneau.querySelector('input[type="color"]');
   var pastilles = panneau.querySelectorAll('[data-couleur]');
   var origine = panneau.querySelector('.teinte-origine');
+  var modes = panneau.querySelectorAll('[data-mode]');
   var ouvreur = null;
 
   function marquer() {
+    for (var j = 0; j < modes.length; j++) modes[j].setAttribute('aria-pressed', modes[j].getAttribute('data-mode') === couleurs.mode() ? 'true' : 'false');
     var c = couleurs.actuelle();
     var connue = c === couleurs.base;
     for (var i = 0; i < pastilles.length; i++) {
@@ -392,7 +493,7 @@ var teinter = (function () {
     panneau.hidden = false;
     placer();
     for (var i = 0; i < boutons.length; i++) boutons[i].setAttribute('aria-expanded', boutons[i] === bouton ? 'true' : 'false');
-    var cible = panneau.querySelector('[aria-pressed="true"]') || pastilles[0];
+    var cible = panneau.querySelector('[data-couleur][aria-pressed="true"]') || pastilles[0];
     cible.focus({ preventScroll: true });
   }
 
@@ -413,6 +514,15 @@ var teinter = (function () {
   }
 
   panneau.addEventListener('click', function (e) {
+    var mo = e.target.closest('[data-mode]');
+    if (mo) {
+      var choix = mo.getAttribute('data-mode');
+      var calme = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      // Passage clair / sombre en fondu enchaîné, là où le navigateur le permet.
+      if (document.startViewTransition && !calme && choix !== couleurs.mode()) {
+        document.startViewTransition(function () { couleurs.choisirMode(choix); marquer(); });
+      } else { couleurs.choisirMode(choix); marquer(); }
+    }
     var p = e.target.closest('[data-couleur]');
     if (p) { couleurs.choisir(p.getAttribute('data-couleur')); marquer(); }
     if (e.target.closest('.teinte-origine')) { couleurs.choisir(null); marquer(); pastilles[0].focus(); }
@@ -493,6 +603,138 @@ var teinter = (function () {
 
   for (var a = 0; a < boutons.length; a++) boutons[a].addEventListener('click', taireAppel);
   if (!memo && !deja()) minuteries.push(setTimeout(appeler, 2500));
+})();
+
+// Bouton « Me contacter » : au repos, une pilule avec la pile d'icônes des moyens de contact.
+// Au survol (souris), au tap ou au clavier, il s'élargit en panneau et les icônes rejoignent la liste.
+(function () {
+  var blocs = document.querySelectorAll('[data-joindre]');
+  if (!blocs.length) return;
+  var PILE = 28, PAS = 18, ICONE = 36;
+
+  function preparer(bloc) {
+    var tete = bloc.querySelector('.joindre-tete');
+    var libelle = bloc.querySelector('.joindre-libelle');
+    var liste = bloc.querySelector('.joindre-liste');
+    var icones = liste.querySelectorAll('.joindre-ic');
+    var source = null;
+    var minuterie = null;
+    var descente = null;
+    // Le bloc parent qui fixe le plan (z-index) : on le passe devant ses voisins quand le panneau est ouvert.
+    var support = null, zOrigine = '';
+    for (var el = bloc.parentElement; el && el.tagName !== 'SECTION'; el = el.parentElement) {
+      if (getComputedStyle(el).zIndex !== 'auto') { support = el; zOrigine = el.style.zIndex; break; }
+    }
+
+    function mesurer() {
+      var n = icones.length;
+      var bh = 58;
+      var bw = Math.ceil(28 + libelle.offsetWidth + 16 + PILE + (n - 1) * PAS + 15);
+      var pw = Math.max(bw, 300);
+      bloc.style.setProperty('--bh', bh + 'px');
+      bloc.style.setProperty('--bw', bw + 'px');
+      bloc.style.setProperty('--pw', pw + 'px');
+      bloc.style.setProperty('--ph', (bh + liste.offsetHeight) + 'px');
+      for (var i = 0; i < n; i++) {
+        var ic = icones[i];
+        var x = liste.offsetLeft + ic.offsetLeft + ICONE / 2;
+        var y = liste.offsetTop + ic.offsetTop + ICONE / 2;
+        var cx = bw - 15 - PILE / 2 - (n - 1 - i) * PAS;
+        ic.style.setProperty('--dx', (cx - x) + 'px');
+        ic.style.setProperty('--dy', (bh / 2 - y) + 'px');
+        ic.style.setProperty('--s', PILE / ICONE);
+      }
+    }
+
+    // Limite basse visible : le premier parent qui coupe ce qui dépasse, sinon l'écran.
+    function limites() {
+      var bas = window.innerHeight, haut = 0;
+      for (var el = bloc.parentElement; el && el !== document.body; el = el.parentElement) {
+        var cs = getComputedStyle(el);
+        if (cs.overflowY !== 'visible') {
+          var rr = el.getBoundingClientRect();
+          bas = Math.min(bas, rr.bottom);
+          haut = Math.max(haut, rr.top);
+          break;
+        }
+      }
+      return { bas: bas, haut: haut };
+    }
+
+    function ouvrir(origine) {
+      clearTimeout(minuterie);
+      if (bloc.classList.contains('ouvert')) return;
+      source = origine;
+      var r = bloc.getBoundingClientRect();
+      var ph = parseFloat(bloc.style.getPropertyValue('--ph'));
+      var lim = limites();
+      var versHaut = r.top + ph + 8 > lim.bas && r.bottom - ph - 8 >= lim.haut;
+      if (versHaut !== bloc.classList.contains('vers-haut')) {
+        // Changement de sens, panneau fermé : on bascule sans animation, puis on recalcule la pile.
+        bloc.classList.add('fige');
+        bloc.classList.toggle('vers-haut', versHaut);
+        mesurer();
+        void bloc.offsetWidth;
+        bloc.classList.remove('fige');
+        void bloc.offsetWidth;
+      }
+      var pw = parseFloat(bloc.style.getPropertyValue('--pw'));
+      var decal = Math.min(0, window.innerWidth - 12 - (r.left + pw));
+      bloc.style.setProperty('--decal', Math.max(decal, 12 - r.left) + 'px');
+      clearTimeout(descente);
+      if (support) support.style.zIndex = '30';
+      bloc.classList.add('ouvert', 'eleve');
+      tete.setAttribute('aria-expanded', 'true');
+      liste.inert = false;
+    }
+
+    function fermer() {
+      clearTimeout(minuterie);
+      if (!bloc.classList.contains('ouvert')) return;
+      bloc.classList.remove('ouvert');
+      // Reste au premier plan le temps que le panneau se referme.
+      descente = setTimeout(function () {
+        bloc.classList.remove('eleve');
+        if (support) support.style.zIndex = zOrigine;
+      }, 600);
+      bloc.style.setProperty('--decal', '0px');
+      tete.setAttribute('aria-expanded', 'false');
+      liste.inert = true;
+      source = null;
+    }
+
+    tete.setAttribute('role', 'button');
+    tete.setAttribute('aria-expanded', 'false');
+    tete.setAttribute('aria-controls', liste.id);
+    liste.inert = true;
+    mesurer();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(mesurer);
+    window.addEventListener('resize', function () { if (!bloc.classList.contains('ouvert')) mesurer(); });
+
+    bloc.addEventListener('pointerenter', function (e) { if (e.pointerType === 'mouse') ouvrir('survol'); });
+    bloc.addEventListener('pointerleave', function (e) {
+      if (e.pointerType === 'mouse' && source === 'survol') minuterie = setTimeout(fermer, 140);
+    });
+
+    tete.addEventListener('click', function (e) {
+      // Ouvert au survol : un clic sur le libellé mène au formulaire. Sinon, le clic ouvre ou referme.
+      if (bloc.classList.contains('ouvert') && source === 'survol') { fermer(); return; }
+      e.preventDefault();
+      if (bloc.classList.contains('ouvert')) fermer(); else ouvrir(e.detail === 0 ? 'clavier' : 'tap');
+    });
+
+    liste.addEventListener('click', function (e) { if (e.target.closest('a')) fermer(); });
+    bloc.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && bloc.classList.contains('ouvert')) { fermer(); tete.focus(); }
+    });
+    bloc.addEventListener('focusout', function (e) {
+      if (!bloc.contains(e.relatedTarget) && source !== 'survol') fermer();
+    });
+    document.addEventListener('pointerdown', function (e) { if (!bloc.contains(e.target)) fermer(); });
+    window.addEventListener('scroll', function () { if (source === 'tap') fermer(); }, { passive: true });
+  }
+
+  for (var i = 0; i < blocs.length; i++) preparer(blocs[i]);
 })();
 
 // Application installable : service worker pour l'installation et la consultation hors ligne.
